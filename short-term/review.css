@@ -26,3 +26,16 @@
 
 .session-context { margin-top: 16px; }
 .session-context h2 { margin-bottom: 8px; }
+
+.capacity { margin-bottom: 20px; }
+.capacity-summary { display: grid; grid-template-columns: minmax(165px, 1fr) minmax(0, 3fr); gap: 20px; }
+.capacity .capacity-amount { font: 750 clamp(30px, 5vw, 44px)/1.2 var(--font); color: var(--green); margin: 6px 0; font-variant-numeric: tabular-nums; }
+.capacity-amount small { font-size: .4em; }
+.capacity-context { font-size: 13px; color: var(--faint); }
+.capacity-guide { border-top: 1px solid var(--line); margin-top: 15px; padding-top: 10px; }
+.capacity-guide summary { cursor: pointer; font-weight: 700; color: var(--green); }
+.capacity-guide[open] .ladder { margin-block: 8px; }
+.capacity-current > * { background: var(--green-soft); }
+@media (max-width: 650px) {
+  .capacity-summary { grid-template-columns: 1fr; gap: 12px; }
+}
