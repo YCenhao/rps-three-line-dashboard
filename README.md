@@ -56,3 +56,20 @@ python -m uvicorn app:app --host 0.0.0.0 --port 3000
 ```sh
 python -m unittest -v
 ```
+
+## 全市场复盘
+
+`full_market.py` 可以从上交所、深交所和北交所上市名单生成沪深北 A 股复盘快照。沪市主板与科创板分开提供。用最新名单的证券简称去掉 ST、*ST 和 S*ST。名单需要对应复盘日，旧日期请使用当时的上市名单。
+
+每份 CSV 保留代码列和简称列，代码允许缺少前导零。沪市和北交所使用 `证券代码,证券简称`，深市使用 `A股代码,A股简称`。可从交易所网站下载，也可使用 AKShare 的交易所股票列表接口导出。深交所 Excel 请先转换为 CSV。
+
+```sh
+python full_market.py \
+  --listing SH=sh-main.csv --listing SH=sh-star.csv \
+  --listing SZ=sz.csv --listing BJ=bj.csv \
+  --cache market-cache.sqlite --output market-review.json
+```
+
+此命令用腾讯财经公开日线，复用三线红策略。默认 10、20、50 个交易日的排名均达到 90 分，以前一交易日收盘作为进出池基准。完整刷新需逐股读取历史前复权日线，重复运行可复用 SQLite 缓存。首次下载可能需要数分钟。默认按已到达的收盘日计算，可用 `--date` 固定截止日。结果区分非 ST 候选数、ST 剔除数、日线获取失败数和实际参加排名数。网页公开快照只包含股票代码、简称、RPS 和策略变化。
+
+[上交所股票列表](https://www.sse.com.cn/assortment/stock/list/share/) · [深交所股票列表](https://www.szse.cn/market/product/stock/list/index.html) · [北交所上市公司列表](https://www.bse.cn/nq/listedcompany.html)

@@ -4,3 +4,5 @@
 .venv/
 __pycache__/
 *.pyc
+/market-cache.sqlite
+/market-review.json

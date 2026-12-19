@@ -1,0 +1,176 @@
+"""Generate a close-to-close RPS snapshot from exchange listings and Tencent daily bars."""
+import argparse
+import csv
+import json
+import re
+import sqlite3
+import unicodedata
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, time, timedelta
+from math import isfinite
+from pathlib import Path
+from threading import Lock
+from time import monotonic, sleep
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+
+from market import Bar, SHANGHAI
+from strategy import calculate
+
+URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
+PERIODS = (10, 20, 50)
+THRESHOLD = 90
+COLUMNS = {"SH": ("证券代码", "证券简称"), "SZ": ("A股代码", "A股简称"), "BJ": ("证券代码", "证券简称")}
+FIELDS = ("symbol", "name", "rps", "before", "after")
+
+
+def is_st(name):
+    normalized = unicodedata.normalize("NFKC", name).strip().upper()
+    return bool(re.match(r"^S?\*?ST", normalized))
+
+
+def listings(inputs):
+    securities = {}
+    markets = set()
+    for item in inputs:
+        exchange, path = item.split("=", 1)
+        code_col, name_col = COLUMNS[exchange]
+        markets.add(exchange)
+        count = 0
+        with Path(path).open(encoding="utf-8-sig", newline="") as file:
+            for row in csv.DictReader(file):
+                code, name = row[code_col].strip().zfill(6), row[name_col].strip()
+                if not re.fullmatch(r"\d{6}", code) or not name:
+                    raise ValueError(f"无效证券代码或简称：{exchange}:{code}")
+                symbol = f"{code}.{exchange}"
+                if symbol in securities and securities[symbol] != name:
+                    raise ValueError(f"同一代码存在不同简称：{symbol}")
+                securities[symbol] = name
+                count += 1
+        if not count:
+            raise ValueError(f"空证券列表：{path}")
+    universe = {symbol: name for symbol, name in securities.items() if not is_st(name)}
+    return universe, markets, len(securities) - len(universe)
+
+
+class TencentHistory:
+    def __init__(self, end, rate):
+        self.end = end
+        self.start = end - timedelta(days=120)
+        self.rate = rate
+        self.lock = Lock()
+        self.next_request = 0.0
+
+    def fetch(self, ticker, adjusted):
+        params = urlencode({"param": f"{ticker},day,{self.start},{self.end},130,{'qfq' if adjusted else ''}"})
+        with self.lock:
+            sleep(max(0.0, self.next_request - monotonic()))
+            self.next_request = monotonic() + 1 / self.rate
+        try:
+            with urlopen(f"{URL}?{params}", timeout=12) as response:
+                data = json.load(response)
+        except HTTPError as exc:
+            if exc.code in (429, 503):
+                with self.lock:
+                    self.next_request = max(self.next_request, monotonic() + 10)
+            raise
+        if data["code"] != 0:
+            raise ValueError("腾讯日线返回业务错误")
+        entry = data["data"].get(ticker) or {}
+        if not isinstance(entry, dict):
+            return []
+        return entry.get("qfqday", entry.get("day", [])) if adjusted else entry.get("day", [])
+
+
+def bars(rows, end):
+    result = {}
+    for stamp, opening, close, high, low, volume, *_ in rows:
+        day = date.fromisoformat(stamp)
+        values = tuple(map(float, (opening, high, low, close)))
+        volume = float(volume)
+        if day <= end and all(isfinite(price) and price > 0 for price in values) and isfinite(volume):
+            result[day] = Bar(day, *values, int(volume))
+    return result
+
+
+def ticker(symbol):
+    code, exchange = symbol.split(".")
+    return exchange.lower() + code
+
+
+def run(args):
+    universe, markets, excluded_st = listings(args.listing)
+    if markets != set(COLUMNS):
+        print("仅预取已提供的市场，不生成全市场结果。", flush=True)
+    now = datetime.now(SHANGHAI)
+    end = date.fromisoformat(args.date) if args.date else now.date()
+    close_cutoff = now.date() - timedelta(days=now.time() < time(16))
+    if end > close_cutoff:
+        raise ValueError("复盘日期尚未收盘")
+    client = TencentHistory(end, args.rate)
+    with sqlite3.connect(args.cache) as db:
+        db.execute("CREATE TABLE IF NOT EXISTS daily (end TEXT, symbol TEXT, bars TEXT, PRIMARY KEY (end, symbol))")
+        end_key = end.isoformat()
+        cached = dict(db.execute("SELECT symbol, bars FROM daily WHERE end = ?", (end_key,)))
+        index_id = "000001.INDEX"
+        if index_id not in cached:
+            cached[index_id] = json.dumps(client.fetch("sh000001", adjusted=False))
+            db.execute("INSERT OR REPLACE INTO daily VALUES (?, ?, ?)", (end_key, index_id, cached[index_id]))
+            db.commit()
+        sessions = sorted(bars(json.loads(cached[index_id]), end))
+        if len(sessions) < max(PERIODS) + 2:
+            raise ValueError("指数交易日不足")
+        pending = [symbol for symbol in universe if symbol not in cached]
+        errors = Counter()
+        print(f"复盘日 {sessions[-1]}，剔除 ST {excluded_st}，候选 {len(universe)}，待抓取 {len(pending)}", flush=True)
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            tasks = {pool.submit(client.fetch, ticker(symbol), True): symbol for symbol in pending}
+            for i, task in enumerate(as_completed(tasks), 1):
+                symbol = tasks[task]
+                try:
+                    raw = task.result()
+                    if not raw:
+                        errors["空日线"] += 1
+                    else:
+                        bars(raw, end)
+                        cached[symbol] = json.dumps(raw, separators=(",", ":"))
+                        db.execute("INSERT OR REPLACE INTO daily VALUES (?, ?, ?)", (end_key, symbol, cached[symbol]))
+                except Exception as exc:
+                    errors[type(exc).__name__] += 1
+                if i % 150 == 0 or i == len(pending):
+                    db.commit()
+                    print(f"{i}/{len(pending)}，下载未完成 {sum(errors.values())}", flush=True)
+        if markets != set(COLUMNS):
+            return
+        histories = {symbol: bars(json.loads(cached[symbol]), end) for symbol in universe if symbol in cached}
+        rows, eligible = calculate(universe, histories, sessions, PERIODS, THRESHOLD)
+        result = {
+            "source": "腾讯财经日线 / 沪深北交易所上市名录", "session": sessions[-1].isoformat(),
+            "baseline": sessions[-2].isoformat(), "eligible": eligible, "total": len(universe),
+            "excludedST": excluded_st, "missingHistory": len(universe) - len(histories),
+            "marketCounts": dict(sorted(Counter(s.split(".")[1] for s in universe).items())),
+            "rows": [{key: row[key] for key in FIELDS} for row in rows],
+        }
+        if not eligible:
+            raise ValueError("没有可比较的股票")
+        path = Path(args.output)
+        temp = path.with_suffix(".tmp")
+        temp.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+        temp.replace(path)
+        print({key: value for key, value in result.items() if key != "rows"}, flush=True)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--listing", action="append", required=True, metavar="市场=交易所CSV")
+    parser.add_argument("--date", help="截止日期 YYYY-MM-DD，默认今天（盘中时为昨日）")
+    parser.add_argument("--cache", default="market-cache.sqlite")
+    parser.add_argument("--output", default="market-review.json")
+    parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--rate", type=float, default=15, help="每秒请求上限")
+    args = parser.parse_args()
+    if args.rate <= 0 or args.workers < 1:
+        parser.error("--rate 和 --workers 必须为正数")
+    run(args)
