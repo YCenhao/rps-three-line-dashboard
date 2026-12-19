@@ -20,8 +20,8 @@ from market import Bar, SHANGHAI
 from strategy import calculate
 
 URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
-PERIODS = (10, 20, 50)
-THRESHOLD = 90
+PERIODS = (5, 10, 20)
+THRESHOLD = 95
 COLUMNS = {"SH": ("证券代码", "证券简称"), "SZ": ("A股代码", "A股简称"), "BJ": ("证券代码", "证券简称")}
 FIELDS = ("symbol", "name", "rps", "before", "after")
 
@@ -174,8 +174,14 @@ if __name__ == "__main__":
     parser.add_argument("--cache", default="market-cache.sqlite")
     parser.add_argument("--output", default="market-review.json")
     parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--periods", type=int, nargs=3, default=PERIODS, metavar=("SHORT", "MEDIUM", "LONG"))
+    parser.add_argument("--threshold", type=float, default=THRESHOLD)
     parser.add_argument("--rate", type=float, default=15, help="每秒请求上限")
     args = parser.parse_args()
     if args.rate <= 0 or args.workers < 1:
         parser.error("--rate 和 --workers 必须为正数")
+    PERIODS = tuple(args.periods)
+    THRESHOLD = args.threshold
+    if tuple(sorted(PERIODS)) != PERIODS or min(PERIODS) < 1 or not 0 < THRESHOLD <= 100:
+        parser.error("周期必须为正数且递增，门槛须在 0 到 100 之间")
     run(args)
