@@ -18,6 +18,12 @@ levels = ("未达标", "一线红", "双线红", "三线红")
 rows = []
 periods = args.periods
 threshold = args.threshold
+market_counts = data["marketCounts"]
+market_label = "沪深北" if "BJ" in market_counts else "沪深"
+market_names = {"SH": "沪市", "SZ": "深市", "BJ": "北交所"}
+market_coverage = "，".join(
+    f"{label} {market_counts[code]} 只" for code, label in market_names.items() if code in market_counts
+)
 period_label = "／".join(map(str, periods))
 for row in data["rows"]:
     status = ("out" if row["after"] != 3 else "in" if row["before"] != 3 else "watch")
@@ -59,7 +65,7 @@ html = f'''<!doctype html>
   <main class="frame">
     <section class="overview">
       <div>
-        <p class="market-label">沪深北 A 股 <span>·</span> 收盘复盘</p>
+        <p class="market-label">{market_label} A 股 <span>·</span> 收盘复盘</p>
         <h1>三线红股票池</h1>
         <p class="rule">{period_label} 日 RPS 均达到 {threshold:g} 分</p>
       </div>
@@ -83,7 +89,7 @@ html = f'''<!doctype html>
         <span class="metric-label">参与排名</span><strong>{data["eligible"]} / {data["total"]}</strong><span class="metric-caption">已剔除 {data["excludedST"]} 只 ST / *ST</span>
       </div>
     </section>
-    <p class="market-coverage">上市范围：沪市 {data["marketCounts"]["SH"]} 只，深市 {data["marketCounts"]["SZ"]} 只，北交所 {data["marketCounts"]["BJ"]} 只。未参与排名 {data["total"] - data["eligible"]} 只，其中日线未取到 {data["missingHistory"]} 只，其余缺少可比交易日或成交。</p>
+    <p class="market-coverage">上市范围：{market_coverage}。未参与排名 {data["total"] - data["eligible"]} 只，其中日线未取到 {data["missingHistory"]} 只，其余缺少可比交易日或成交。</p>
     <section class="panel" id="pool-results" aria-labelledby="scope-title">
       <div class="panel-head">
         <div><h2 id="scope-title">全部在池</h2><p id="result-count" role="status">{len(pool)} 只</p></div>

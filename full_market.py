@@ -23,6 +23,7 @@ URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
 PERIODS = (5, 10, 20)
 THRESHOLD = 95
 COLUMNS = {"SH": ("证券代码", "证券简称"), "SZ": ("A股代码", "A股简称"), "BJ": ("证券代码", "证券简称")}
+REVIEW_MARKETS = {"SH", "SZ"}
 FIELDS = ("symbol", "name", "close", "changePct", "rps", "before", "after")
 
 
@@ -117,9 +118,10 @@ def fetch_with_retry(client, symbol):
 
 
 def run(args):
-    universe, markets, excluded_st = listings(args.listing)
-    if markets != set(COLUMNS):
-        print("仅预取已提供的市场，不生成全市场结果。", flush=True)
+    inputs = [item for item in args.listing if not item.startswith("BJ=")]
+    universe, markets, excluded_st = listings(inputs)
+    if markets != REVIEW_MARKETS:
+        print("仅预取已提供的市场，生成复盘需同时提供沪深名单。", flush=True)
     now = datetime.now(SHANGHAI)
     end = date.fromisoformat(args.date) if args.date else now.date()
     close_cutoff = now.date() - timedelta(days=now.time() < time(16))
@@ -158,7 +160,7 @@ def run(args):
                 if i % 150 == 0 or i == len(pending):
                     db.commit()
                     print(f"{i}/{len(pending)}，下载未完成 {sum(errors.values())}", flush=True)
-        if markets != set(COLUMNS):
+        if markets != REVIEW_MARKETS:
             return
         histories = {
             symbol: bars(json.loads(cached[symbol]), end, 1 if ticker(symbol).startswith(("sh688", "sh689")) else 100)
@@ -192,7 +194,7 @@ def run(args):
             row["close"] = round(raw_history[today].close, 2)
             row["changePct"] = round(100 * (raw_history[today].close / previous_close - 1), 2)
         result = {
-            "source": "腾讯财经日线 / 沪深北交易所上市名录", "session": sessions[-1].isoformat(),
+            "source": "腾讯财经日线 / 沪深交易所上市名录", "session": sessions[-1].isoformat(),
             "baseline": sessions[-2].isoformat(), "eligible": eligible, "total": len(universe),
             "excludedST": excluded_st, "missingHistory": len(universe) - len(histories),
             "marketCounts": dict(sorted(Counter(s.split(".")[1] for s in universe).items())),
