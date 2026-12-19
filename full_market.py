@@ -84,14 +84,14 @@ class TencentHistory:
         return entry.get("qfqday", entry.get("day", [])) if adjusted else entry.get("day", [])
 
 
-def bars(rows, end):
+def bars(rows, end, volume_scale=100):
     result = {}
     for stamp, opening, close, high, low, volume, *_ in rows:
         day = date.fromisoformat(stamp)
         values = tuple(map(float, (opening, high, low, close)))
         volume = float(volume)
         if day <= end and all(isfinite(price) and price > 0 for price in values) and isfinite(volume):
-            result[day] = Bar(day, *values, int(volume))
+            result[day] = Bar(day, *values, round(volume * volume_scale))
     return result
 
 
@@ -144,7 +144,10 @@ def run(args):
                     print(f"{i}/{len(pending)}，下载未完成 {sum(errors.values())}", flush=True)
         if markets != set(COLUMNS):
             return
-        histories = {symbol: bars(json.loads(cached[symbol]), end) for symbol in universe if symbol in cached}
+        histories = {
+            symbol: bars(json.loads(cached[symbol]), end, 1 if ticker(symbol).startswith(("sh688", "sh689")) else 100)
+            for symbol in universe if symbol in cached
+        }
         rows, eligible = calculate(universe, histories, sessions, PERIODS, THRESHOLD)
         result = {
             "source": "腾讯财经日线 / 沪深北交易所上市名录", "session": sessions[-1].isoformat(),
