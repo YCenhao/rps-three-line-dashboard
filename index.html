@@ -138,12 +138,19 @@ tr:hover td { background: #f6f7ef; }
 .up { color: var(--up); font-weight: 700; }
 .down { color: var(--down); font-weight: 700; }
 
-  </style>
+  .short-term-link { margin-left: auto; white-space: nowrap; }
+.short-term-link + .provider { margin-left: 0; }
+@media (max-width: 580px) {
+  .masthead-inner { height: auto; min-height: 54px; flex-wrap: wrap; padding-block: 8px; }
+  .short-term-link { font-size: 12px; }
+}
+</style>
 </head>
 <body>
   <header class="masthead">
     <div class="frame masthead-inner">
       <a class="brand" href="./index.html"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span> 三线红</a>
+      <a class="short-term-link" href="./short-term/">四视角超短复盘</a>
       <span class="provider">实算快照</span>
     </div>
   </header>
