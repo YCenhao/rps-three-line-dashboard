@@ -44,6 +44,8 @@ def listings(inputs):
                 code, name = row[code_col].strip().zfill(6), row[name_col].strip()
                 if not re.fullmatch(r"\d{6}", code) or not name:
                     raise ValueError(f"无效证券代码或简称：{exchange}:{code}")
+                if exchange == "SH" and code.startswith("689"):
+                    continue  # 科创板存托凭证不属于 A 股股票。
                 symbol = f"{code}.{exchange}"
                 if symbol in securities and securities[symbol] != name:
                     raise ValueError(f"同一代码存在不同简称：{symbol}")

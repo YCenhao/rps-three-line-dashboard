@@ -14,6 +14,14 @@ class FullMarketTest(unittest.TestCase):
         for name in ("三未信安", "万科Ａ", "东方财富"):
             self.assertFalse(is_st(name))
 
+    def test_shanghai_cdr_is_not_an_a_share(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "sh.csv"
+            path.write_text("证券代码,证券简称\n689009,九号公司\n688001,华兴源创\n", encoding="utf-8")
+            universe, _, st = listings([f"SH={path}"])
+        self.assertEqual(universe, {"688001.SH": "华兴源创"})
+        self.assertEqual(st, 0)
+
     def test_exchange_keys_deduplicate_and_keep_bse(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "bse.csv"
