@@ -70,6 +70,6 @@ python full_market.py \
   --cache market-cache.sqlite --output market-review.json
 ```
 
-此命令用腾讯财经公开日线，复用三线红策略。默认 10、20、50 个交易日的排名均达到 90 分，以前一交易日收盘作为进出池基准。完整刷新需逐股读取历史前复权日线，重复运行可复用 SQLite 缓存。首次下载可能需要数分钟。默认按已到达的收盘日计算，可用 `--date` 固定截止日。结果区分非 ST 候选数、ST 剔除数、日线获取失败数和实际参加排名数。网页公开快照只包含股票代码、简称、RPS 和策略变化。
+此命令用腾讯财经公开日线，复用三线红策略。默认 5、10、20 个交易日的排名均达到 95 分，以前一交易日收盘作为进出池基准。完整刷新需逐股读取历史前复权日线，重复运行可复用 SQLite 缓存。首次下载可能需要数分钟。默认按已到达的收盘日计算，可用 `--date` 固定截止日。结果区分非 ST 候选数、ST 剔除数、日线获取失败数和实际参加排名数，并输出未复权收盘价与当日收盘涨幅；RPS 排名仍用前复权收盘价。网页快照包含股票代码、简称、收盘价、收盘涨幅、RPS 和策略变化。
 
 [上交所股票列表](https://www.sse.com.cn/assortment/stock/list/share/) · [深交所股票列表](https://www.szse.cn/market/product/stock/list/index.html) · [北交所上市公司列表](https://www.bse.cn/nq/listedcompany.html)

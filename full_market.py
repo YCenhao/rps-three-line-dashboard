@@ -23,7 +23,7 @@ URL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
 PERIODS = (5, 10, 20)
 THRESHOLD = 95
 COLUMNS = {"SH": ("证券代码", "证券简称"), "SZ": ("A股代码", "A股简称"), "BJ": ("证券代码", "证券简称")}
-FIELDS = ("symbol", "name", "rps", "before", "after")
+FIELDS = ("symbol", "name", "close", "changePct", "rps", "before", "after")
 
 
 def is_st(name):
@@ -102,6 +102,20 @@ def ticker(symbol):
     return exchange.lower() + code
 
 
+def fetch_with_retry(client, symbol):
+    error = None
+    for attempt in range(4):
+        try:
+            return client.fetch(ticker(symbol), False)
+        except Exception as exc:
+            error = exc
+            if isinstance(exc, HTTPError) and exc.code not in (429, 503):
+                raise
+            if attempt < 3:
+                sleep(2 ** attempt)
+    raise error
+
+
 def run(args):
     universe, markets, excluded_st = listings(args.listing)
     if markets != set(COLUMNS):
@@ -151,6 +165,32 @@ def run(args):
             for symbol in universe if symbol in cached
         }
         rows, eligible = calculate(universe, histories, sessions, PERIODS, THRESHOLD)
+        # RPS uses qfq prices for corporate-action-safe ranking. Show actual
+        # exchange closes and daily close-to-close change from unadjusted bars.
+        today, prior = sessions[-2:]
+        raw_keys = {row["symbol"]: f"raw|{row['symbol']}" for row in rows}
+        missing_raw = [symbol for symbol, key in raw_keys.items() if key not in cached]
+        with ThreadPoolExecutor(max_workers=args.workers) as pool:
+            tasks = {pool.submit(fetch_with_retry, client, symbol): symbol for symbol in missing_raw}
+            for i, task in enumerate(as_completed(tasks), 1):
+                symbol = tasks[task]
+                raw = task.result()
+                if not raw:
+                    raise ValueError(f"{symbol} 未取得未复权日线，无法展示收盘行情")
+                cached[raw_keys[symbol]] = json.dumps(raw, separators=(",", ":"))
+        if missing_raw:
+            db.executemany(
+                "INSERT OR REPLACE INTO daily VALUES (?, ?, ?)",
+                [(end_key, raw_keys[s], cached[raw_keys[s]]) for s in missing_raw],
+            )
+            db.commit()
+        for row in rows:
+            raw_history = bars(json.loads(cached[raw_keys[row["symbol"]]]), end, 1)
+            if today not in raw_history or prior not in raw_history:
+                raise ValueError(f"{row['symbol']} 缺少收盘日或前一交易日的原始日线")
+            previous_close = raw_history[prior].close
+            row["close"] = round(raw_history[today].close, 2)
+            row["changePct"] = round(100 * (raw_history[today].close / previous_close - 1), 2)
         result = {
             "source": "腾讯财经日线 / 沪深北交易所上市名录", "session": sessions[-1].isoformat(),
             "baseline": sessions[-2].isoformat(), "eligible": eligible, "total": len(universe),
