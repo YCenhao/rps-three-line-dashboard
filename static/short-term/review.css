@@ -23,3 +23,6 @@
   .review .overview { align-items: start; flex-direction: column; }
   .perspectives { grid-template-columns: 1fr; }
 }
+
+.session-context { margin-top: 16px; }
+.session-context h2 { margin-bottom: 8px; }
