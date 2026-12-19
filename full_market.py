@@ -167,7 +167,7 @@ def run(args):
         rows, eligible = calculate(universe, histories, sessions, PERIODS, THRESHOLD)
         # RPS uses qfq prices for corporate-action-safe ranking. Show actual
         # exchange closes and daily close-to-close change from unadjusted bars.
-        today, prior = sessions[-2:]
+        prior, today = sessions[-2:]
         raw_keys = {row["symbol"]: f"raw|{row['symbol']}" for row in rows}
         missing_raw = [symbol for symbol, key in raw_keys.items() if key not in cached]
         with ThreadPoolExecutor(max_workers=args.workers) as pool:
