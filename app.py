@@ -11,13 +11,14 @@ from time import sleep
 from fastapi import FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 
-from market import DemoMarket, LongbridgeMarket, SHANGHAI
+from market import DemoMarket, IFindMarket, LongbridgeMarket, SHANGHAI
 from strategy import calculate
 
 ROOT = Path(__file__).resolve().parent
 LOG = logging.getLogger("uvicorn.error")
 BENCHMARK = "000001.SH"
 REVIEW_SESSIONS = 20
+PROVIDERS = {"demo": DemoMarket, "ifind": IFindMarket, "longbridge": LongbridgeMarket}
 
 
 def closed_sessions(bars, now):
@@ -30,8 +31,9 @@ def closed_sessions(bars, now):
 class Dashboard:
     def __init__(self):
         mode = os.getenv("MARKET_PROVIDER", "demo").strip().lower()
-        if mode not in {"demo", "longbridge"}:
-            raise ValueError("MARKET_PROVIDER 必须是 demo 或 longbridge")
+        if mode not in PROVIDERS:
+            raise ValueError("MARKET_PROVIDER 必须是 demo、ifind 或 longbridge")
+        self.provider = PROVIDERS[mode]
         self.demo = mode == "demo"
         with Path(os.getenv("UNIVERSE_FILE", ROOT / "universe.csv")).open(encoding="utf-8-sig") as file:
             self.universe = {row["symbol"].strip().upper(): row["name"].strip() for row in csv.DictReader(file)}
@@ -46,14 +48,14 @@ class Dashboard:
             raise ValueError("RPS_THRESHOLD 须介于 0 和 100 之间，REFRESH_SECONDS 至少为 300")
         self.market = None
         self.snapshot = ({}, {
-            "source": "演示数据" if self.demo else "长桥 OpenAPI", "demo": self.demo,
+            "source": self.provider.name, "demo": self.demo,
             "periods": self.periods, "threshold": self.threshold, "universe": len(self.universe),
             "status": "loading", "message": "正在准备收盘日线",
         })
 
     def refresh(self):
         if self.market is None:
-            self.market = DemoMarket(self.universe) if self.demo else LongbridgeMarket()
+            self.market = DemoMarket(self.universe) if self.demo else self.provider()
         now = datetime.now(SHANGHAI)
         sessions = closed_sessions(self.market.history(BENCHMARK, adjusted=False), now)
         if len(sessions) < max(self.periods) + 2:
@@ -104,7 +106,7 @@ class Dashboard:
                 if self.demo:
                     message = "演示数据加载失败，请查看服务日志。"
                 else:
-                    message = "长桥日线暂不可用，请检查 API 凭证、沪深行情权限和网络。"
+                    message = f"{self.provider.name} 日线暂不可用，请检查 API 凭证、沪深行情权限和网络。"
                     # Retry with a new SDK context after a connection or credential error.
                     self.market = None
                 self.snapshot = (reviews, {

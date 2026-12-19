@@ -22,7 +22,15 @@ python -m uvicorn app:app --host 0.0.0.0 --port 3000
 
 默认模式使用固定的合成日线和真实代码演示交互。托管时使用单个 Uvicorn worker，由该进程更新和保存内存快照。重启后重新向数据源取数，近期复盘按当前候选池重算。容器健康检查使用 `/api/health`，数据是否可用可通过 `/api/pool` 的状态、复盘日期及覆盖数判断。
 
-## 接入长桥券商
+## 接入同花顺 iFinD
+
+1. 在 [同花顺 iFinD 数据接口](https://quantapi.51ifind.com/)开通 HTTP API 以及沪深股票和上证综指历史行情权限。
+2. 复制 `.env.example` 为 `.env`，设置 `MARKET_PROVIDER=ifind` 和 `IFIND_REFRESH_TOKEN`。也可以只提供 `IFIND_ACCESS_TOKEN`，到期后需替换。使用 Docker 时给 `docker run` 添加 `--env-file .env`。使用 Python 启动时，将它们导出到服务进程环境。
+3. 部署后访问 `/api/pool`，确认 `source` 为「同花顺 iFinD」，并检查 `status`、复盘日期和样本覆盖。
+
+服务使用官方 `cmd_history_quotation` 日频 OHLCV 接口。股票使用前复权（现金分红），上证综指使用不复权并提供交易日轴。请求省略非交易日和停牌填充值。提供 Refresh Token 时使用 `get_access_token` 获取当前令牌，失效后续取并重试一次。凭证仅由后端读取。公开演示站使用合成数据，与正式行情部署分开。
+
+## 备选数据源：长桥券商
 
 1. 在长桥开通 [OpenAPI](https://open.longbridge.com/docs/getting-started) 及沪深股票、指数日 K 权限。凭证通过服务器环境变量传入。
 2. 将 `.env.example` 复制为 `.env`，设置 `MARKET_PROVIDER=longbridge`，填入 `LONGBRIDGE_APP_KEY`、`LONGBRIDGE_APP_SECRET`、`LONGBRIDGE_ACCESS_TOKEN`。无需交易接口权限。Docker 启动时添加 `--env-file .env`。Python 启动时，将这些变量导出到进程环境。
