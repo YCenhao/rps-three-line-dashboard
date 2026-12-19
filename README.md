@@ -1,0 +1,50 @@
+# 三线红 · 每日复盘
+
+沪深 A 股收盘复盘看板。查看当前在池、新进池和退出池，切换数据列表与日 K 宫格，按名称、代码、252 日新高或 VCP 候选筛选。页面可回看最近最多 20 个有可比数据的交易日。
+
+## 部署
+
+使用 Docker 启动演示版，浏览器打开 `http://localhost:3000`。
+
+```sh
+docker build -t rps-daily-review .
+docker run --rm -p 3000:3000 rps-daily-review
+```
+
+也可以使用 Python 3.12。
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m uvicorn app:app --host 0.0.0.0 --port 3000
+```
+
+默认模式使用固定的合成日线和真实代码演示交互。托管时使用单个 Uvicorn worker，由该进程更新和保存内存快照。重启后重新向数据源取数，近期复盘按当前候选池重算。容器健康检查使用 `/api/health`，数据是否可用可通过 `/api/pool` 的状态、复盘日期及覆盖数判断。
+
+## 接入长桥券商
+
+1. 在长桥开通 [OpenAPI](https://open.longbridge.com/docs/getting-started) 及沪深股票、指数日 K 权限。凭证通过服务器环境变量传入。
+2. 将 `.env.example` 复制为 `.env`，设置 `MARKET_PROVIDER=longbridge`，填入 `LONGBRIDGE_APP_KEY`、`LONGBRIDGE_APP_SECRET`、`LONGBRIDGE_ACCESS_TOKEN`。无需交易接口权限。Docker 启动时添加 `--env-file .env`。Python 启动时，将这些变量导出到进程环境。
+3. 默认使用 `universe.csv` 中的小样本。替换候选池时，保留 `symbol,name` 表头和 `600519.SH`、`000001.SZ` 形式的代码，使用 `UNIVERSE_FILE` 配置容器内路径，并将自定义 CSV 以只读卷挂载。长桥对日 K 的标的数有按月额度，扩池前请查看账户配额。
+
+服务使用官方 `longbridge` Python SDK 的日 K 接口。启动后检查最近交易日，默认每 15 分钟检查一次。上海时间 16:00 前只使用前一已收盘交易日及其历史，16:00 后才接受当天已到达的日 K。上证综指 `000001.SH` 的未复权日线提供沪深交易日轴。交易日未变化且上个快照完整时，只检查指数，避免重复拉取个股。更新异常时保留当前进程内已有的快照并显示状态。真实行情保持在自托管或私有网络，并遵守行情授权范围。
+
+[长桥证券代码规则](https://open.longbridge.com/docs/quote/overview) · [长桥日 K 权限及额度](https://open.longbridge.com/docs/quote/pull/candlestick)
+
+## 策略口径
+
+南京路彼岸在历史讨论中把 RPS 领先解读为价格领先和资金聚焦，并关注率先达到三线红的方向。公开资料未确认其周期、阈值或候选池。截图中的模塑科技同时提及三线红、VCP 和历史新高。本项目将后两项作为独立观察条件。
+
+- **RPS**。默认 `10,20,50` 个交易日，阈值为 `90`，可用 `RPS_PERIODS` 和 `RPS_THRESHOLD` 更改。用前复权收盘价计算区间收益，按候选池横截面从 0 到 100 排名，并列取平均秩。筛选用未舍入分数。
+- **进出池**。复盘日和上一交易日使用同一批有可比数据的股票。缺少所需日期或当日无成交的标的退出这两天的排名样本，页面显示参与排名数。新进池表示红线数从少于三条变为三条，退出池表示相反变化。不同复盘日的可比样本可以变化。
+- **价格及形态**。收盘价、日涨跌及日 K 均按前复权数据计算。252 日新高比较当日最高价和之前 251 根日 K 的最高价。VCP 候选用最近三个连续 5 日分组的区间振幅和平均成交量是否依次收缩作为筛选条件。
+- **复盘范围**。历史日期使用当前配置和当前可取日线回算，覆盖范围随候选池、复权数据、停牌及行情权限变化。
+
+[雪球 RPS 讨论](https://xueqiu.com/7273692735/352217527) · [雪球 RPS 入门帖](https://xueqiu.com/7273692735/351552761) · [雪球三线红讨论](https://xueqiu.com/7273692735/357254287)
+
+## 校验
+
+```sh
+python -m unittest -v
+```

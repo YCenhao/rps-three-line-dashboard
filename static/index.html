@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="基于 A 股收盘日线的三周期 RPS 每日复盘">
+  <title>三线红 · 每日复盘</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/dashboard.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="frame masthead-inner">
+      <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span> 三线红</a>
+      <span class="masthead-section">每日复盘</span>
+      <span id="provider" class="provider">正在识别数据源</span>
+    </div>
+  </header>
+  <main class="frame">
+    <section class="overview" aria-labelledby="title">
+      <div>
+        <p class="market-label">沪深 A 股 <span>·</span> 收盘相对强度</p>
+        <h1 id="title">三线红股票池</h1>
+        <p id="rule" class="rule">收盘后，复盘三周期同时领先的个股。</p>
+      </div>
+      <div class="review-date">
+        <label for="date">复盘交易日</label>
+        <select id="date" disabled><option>加载中</option></select>
+        <span id="baseline">对比上一交易日收盘</span>
+      </div>
+    </section>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <section aria-label="股票池统计" class="metrics">
+      <button class="metric current" data-scope="all" aria-pressed="true">
+        <span class="metric-label">全部在池</span><strong id="count-all">—</strong>
+        <span class="metric-caption">三周期均达标</span>
+      </button>
+      <button class="metric enter" data-scope="in" aria-pressed="false">
+        <span class="metric-label"><span aria-hidden="true">↗</span> 新进池</span><strong id="count-in">—</strong>
+        <span class="metric-caption">从未达标变为达标</span>
+      </button>
+      <button class="metric exit" data-scope="out" aria-pressed="false">
+        <span class="metric-label"><span aria-hidden="true">↘</span> 退出池</span><strong id="count-out">—</strong>
+        <span class="metric-caption">上一交易日达标</span>
+      </button>
+      <div class="metric coverage">
+        <span class="metric-label">参与排名</span><strong id="count-eligible">—</strong>
+        <span id="coverage-detail" class="metric-caption">股票池覆盖</span>
+      </div>
+    </section>
+    <div class="workspace">
+      <section class="panel watchlist" aria-labelledby="list-title">
+        <div class="panel-head">
+          <div><h2 id="list-title">全部在池</h2><p id="result-count" aria-live="polite">正在加载复盘数据</p></div>
+          <div class="view-switch" aria-label="视图">
+            <button type="button" data-view="table" aria-pressed="true">数据列表</button>
+            <button type="button" data-view="grid" aria-pressed="false">日 K 宫格</button>
+          </div>
+        </div>
+        <div class="filters">
+          <input id="search" type="search" placeholder="搜索名称 / 代码" aria-label="搜索名称或代码">
+          <label class="pattern-filter"><input id="new-high" type="checkbox"> 252 日新高</label>
+          <label class="pattern-filter"><input id="vcp" type="checkbox"> VCP 候选</label>
+          <label for="sort" class="sr-only">排序</label>
+          <select id="sort"><option value="change">涨幅从高到低</option><option value="asc">涨幅从低到高</option><option value="rps">平均 RPS 从高到低</option></select>
+        </div>
+        <div id="results" aria-busy="true"></div>
+      </section>
+      <aside class="panel detail" aria-label="个股详情">
+        <div class="detail-title"><h2>个股详情</h2><span>前复权</span></div>
+        <div id="detail-body"><p class="empty-detail">选择一只股票查看日 K 和各周期 RPS。</p></div>
+      </aside>
+    </div>
+    <footer class="footer">
+      <p id="footnote">日线口径 · 上海时区</p>
+      <a href="https://github.com/YCenhao/rps-three-line-dashboard#策略口径" target="_blank" rel="noopener">查看计算口径 ↗</a>
+    </footer>
+  </main>
+</body>
+</html>
