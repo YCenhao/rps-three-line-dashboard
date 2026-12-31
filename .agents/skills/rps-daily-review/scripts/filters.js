@@ -3,6 +3,7 @@
   const $ = id => document.getElementById(id);
   const groups = [...document.querySelectorAll("[data-filter]")];
   const body = document.querySelector("#table-wrap tbody");
+  const sourceTable=body.textContent;
   const search = $("search");
   search.placeholder = "名称或代码，可用空格分隔多只";
   const style = document.createElement("style");
@@ -44,6 +45,7 @@
   bar.className = "review-tools";
   bar.innerHTML = `
     <select id="track" aria-label="跟踪条件"><option value="">全部跟踪条件</option><option value="3">连续在池 ≥3 日</option><option value="5">连续在池 ≥5 日</option><option value="rise">三项 RPS 较前一交易日齐升</option><option value="memo">有笔记</option></select>
+    <select id="shape" aria-label="价格形态"><option value="">全部价格形态</option><option value="high">突破前 5 日最高收盘价</option><option value="climb">连续 3 日上涨</option><option value="pull">前两日上涨后回调</option><option value="recover">前两日下跌后反弹</option></select>
     <select id="direction" aria-label="涨跌筛选"><option value="">全部涨跌</option><option value="1">上涨</option><option value="-1">下跌</option><option value="0">平盘</option></select>
     <select id="board" aria-label="市场"><option value="">全部市场</option></select>
     <select id="order" aria-label="排序"><option value="">默认排序</option></select>
@@ -53,6 +55,11 @@
     <button id="csv">导出 CSV</button>
     <span id="feedback" role="status"></span>`;
   $("table-wrap").before(bar);
+  const shapeNote=document.createElement("small");
+  shapeNote.id="shapeNote";shapeNote.hidden=true;
+  shapeNote.textContent="按连续交易日的未复权快照判断，突破比较前 5 日收盘价，涨跌按每日涨幅。缺少相应记录时不纳入。";
+  shapeNote.style.cssText="width:100%;color:var(--faint)";
+  bar.appendChild(shapeNote);
   const heads = [...document.querySelectorAll("#table-wrap th")];
   const labels = heads.map(h => h.textContent);
   const order = $("order");
@@ -295,14 +302,10 @@
     }
   }
   const freshness=document.createElement("small");
-  const localDay=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai"}).format(new Date());
-  freshness.textContent="快照 "+day+(localDay>day?" · 当前为历史收盘数据，未更新至今日":"")+" · 点击股名查看走势";
-  strip.prepend(freshness);
-  freshness.style.cssText="display:block;margin-bottom:8px";
   function openStock(s) {
     prepareCharts(s);
     $("stockName").textContent=s.name+" · "+s.symbol;
-    $("stockMeta").textContent=[s.values[2],s.tags.join("、"),s.streak?"连续在池至少 "+s.streak+" 日":""].filter(Boolean).join(" ｜ ");
+    $("stockMeta").textContent=[s.values[2],s.shapeText,s.tags.join("、"),s.streak?"连续在池至少 "+s.streak+" 日":""].filter(Boolean).join(" ｜ ");
     $("trail").textContent="";
     for (const d of dates) {
       const a=history[d].rows[s.symbol];
@@ -344,6 +347,21 @@
       d=history[d].previous;
     }
     const prev=history[previous]?.rows[s.symbol];
+    const windowRows=[];
+    let session=day;
+    while(windowRows.length<6&&history[session]?.rows[s.symbol]){
+      windowRows.push(history[session].rows[s.symbol]);
+      session=history[session].previous;
+    }
+    s.shapes=[];
+    if(windowRows.length===6&&windowRows.slice(1).every(v=>v[1]<windowRows[0][1]))s.shapes.push("high");
+    if(windowRows.length>=3){
+      const [a,b,c]=windowRows.map(v=>v[2]);
+      if(a>0&&b>0&&c>0)s.shapes.push("climb");
+      if(a<0&&b>0&&c>0)s.shapes.push("pull");
+      if(a>0&&b<0&&c<0)s.shapes.push("recover");
+    }
+    s.shapeText=s.shapes.map(k=>({high:"突破前5日收盘",climb:"三连涨",pull:"两涨后回调",recover:"两跌后反弹"})[k]).join("、");
     s.stronger=!!prev && s.numbers.slice(5).every((v,i)=>v>prev[3+i]);
     const name=s.row.querySelector("strong");
     const button=document.createElement("button");
@@ -357,23 +375,142 @@
     s.row.cells[0].appendChild(s.hint);
   }
   let topic="";
+  const elt=(tag,txt,cls)=>{
+    const n=document.createElement(tag);
+    if(txt!==undefined)n.textContent=txt;
+    if(cls)n.className=cls;
+    return n;
+  };
+  const css=elt("style");
+  css.textContent=`
+    body{background:#f2f5f3;--white:#fff;--line:#dde5e1;--ink:#16332d}
+    .masthead-inner{height:49px}.frame{width:min(1400px,95%)}
+    main .overview{display:flex;flex-direction:row;align-items:center;margin:13px 0;padding:16px 22px;border-radius:12px;gap:8px;background:#153c34}
+    main .overview h1{font-size:26px;letter-spacing:0;margin:0 0 4px}
+    main .overview .market-label{display:none}
+    main .review-date{gap:0;min-width:auto;text-align:right}
+    main .review-date time{font-size:20px}
+    main .metrics{gap:9px;margin-bottom:12px}
+    main .metric{padding:10px 15px;gap:0}
+    main .metric strong{font-size:26px}
+    .market-coverage{margin:0 0 10px}
+    .daily{padding:13px 16px}
+    .updateLine,.heatHead{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+    .updateLine{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:10px}
+    .updateLine button,.heatHead select,.updateLine a{padding:4px 9px;border:1px solid var(--line);background:white;color:var(--green);border-radius:6px;font-size:12px}
+    .updateLine small{margin-right:auto}.updateLine .past{color:#965217}
+    .heatHead{margin:12px 0 7px}.heatHead b{margin-right:auto}
+    .breadth{height:6px;flex:1;min-width:100px;display:flex;overflow:hidden;border-radius:4px}
+    #topics{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));margin:0 0 6px}
+    #topics button{background:#f7faf8;padding:10px 12px;text-align:left;min-width:0}
+    #topics button:hover{border-color:#528877}
+    #topics button[aria-pressed=true]{background:#e6f3eb;color:#143f33;border-color:#247157;box-shadow:inset 0 0 0 1px #247157}
+    #topics strong,#topics span{display:block}
+    #topics strong{font-size:14px}
+    #topics .median{font-size:20px;font-weight:700;line-height:1.5;font-variant-numeric:tabular-nums}
+    #topics span:last-child{color:#4e645e;font-size:12px}
+    .panel-head{padding:12px 18px}.review-tools{padding:0 18px 12px}
+    #pool-results td{padding-block:8px}
+    #pool-results .stockHint{white-space:normal;max-width:180px}
+    #pool-results .scroller{scrollbar-gutter:stable}
+    @media(max-width:700px){
+      main .overview{padding:12px}main .overview h1{font-size:19px}main .overview .rule{font-size:11px}
+      main .review-date time{font-size:16px}main .review-date span{font-size:10px}
+      main .metric{padding:8px 10px}main .metric strong{font-size:21px}
+      .daily{padding:10px}#topics{display:flex;flex-wrap:nowrap;overflow-x:auto;scroll-snap-type:x proximity;padding-bottom:4px}
+      #topics button{flex:0 0 165px;scroll-snap-align:start}#topics .median{font-size:17px}
+      .pulse .breadth{flex-basis:100%}.heatHead{gap:5px}.review-tools{padding:0 10px 10px}
+      .review-tools select{max-width:100%}#pool-results .panel-head{padding:10px}
+      .updateLine small{width:100%}.masthead-inner{gap:7px}.review-link{font-size:12px}
+    }`;
+  document.head.appendChild(css);
+  document.querySelector("h1").textContent="三线红复盘工作台";
+  const lineBox=elt("div",undefined,"updateLine");
+  const check=elt("button","检查更新"),checkInfo=elt("small"),upgrade=elt("a","打开新快照");
+  upgrade.hidden=true;
+  checkInfo.setAttribute("role","status");
+  lineBox.append(freshness,check,checkInfo,upgrade);
+  strip.prepend(lineBox);
+  const displayDay=()=>{
+    const now=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai"}).format(new Date());
+    freshness.textContent="收盘快照 "+day+(day<now?" · 历史数据":" · 今日数据")+"　点击股名查看走势";
+    freshness.className=day<now?"past":"";
+  };
+  displayDay();
+  async function checkLatest(){
+    displayDay();
+    if(check.disabled)return;
+    if(!/^https?:$/.test(location.protocol)||typeof fetch!=="function"){checkInfo.textContent="离线版无法检查更新";return;}
+    check.disabled=true;
+    const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),10000);
+    try{
+      const url=new URL("./index.html",location.href);
+      url.searchParams.set("check",Date.now());
+      const response=await fetch(url,{cache:"no-store",signal:ctrl.signal});
+      if(!response.ok)throw Error();
+      const doc=new DOMParser().parseFromString(await response.text(),"text/html");
+      const date=doc.querySelector(".review-date time")?.dateTime;
+      if(!shortDate(date)||date<day||!doc.querySelector("[data-filter=all]"))throw Error();
+      const changed=date>day || doc.querySelector("#table-wrap tbody")?.textContent!==sourceTable;
+      if(changed){
+        upgrade.href=url.href;upgrade.hidden=false;
+        checkInfo.textContent=date+" 有更新，保存笔记后打开";
+      }else{
+        checkInfo.textContent=new Date().toLocaleTimeString("zh-CN",{timeZone:"Asia/Shanghai",hour:"2-digit",minute:"2-digit",hour12:false})+" 已检查 · 暂无新快照";
+      }
+    }catch{checkInfo.textContent="更新检查失败，保留当前快照";}
+    finally{clearTimeout(timer);check.disabled=false;}
+  }
+  check.onclick=checkLatest;
+  if(/^https?:$/.test(location.protocol)&&typeof fetch==="function"){
+    setInterval(()=>{if(!document.hidden)checkLatest();},600000);
+    document.addEventListener("visibilitychange",()=>{if(!document.hidden)checkLatest();});
+  }
+  const breadth=elt("div",undefined,"breadth");
+  for(const [n,color] of [[up,"#ba4a39"],[pool.length-up-down,"#bec9c5"],[down,"#29765a"]]){
+    const piece=elt("i");piece.style.cssText="flex:"+n+";background:"+color;breadth.appendChild(piece);
+  }
+  strip.querySelector(".pulse").appendChild(breadth);
+  const heatHead=elt("div",undefined,"heatHead"),heatOrder=elt("select");
+  heatOrder.setAttribute("aria-label","题材排序");
+  for(const [id,label] of [["count","在池数"],["median","涨幅中位数"],["incoming","调入数"],["net","净调入"]]) heatOrder.add(new Option(label+" ↓",id));
+  const heatTitle=elt("b","题材表现");
+  heatHead.append(heatTitle,heatOrder);
+  $("topics").before(heatHead);
+  let currentMap={};
+  heatOrder.onchange=()=>setTopics(currentMap);
   function setTopics(map) {
+    currentMap=map;
     const entries=Object.entries(map).filter(([,codes])=>codes.length);
     const box=$("topics");
     box.textContent="";
     for(const s of stocks) s.tags=entries.filter(([,codes])=>codes.includes(s.symbol)).map(([t])=>t);
-    for(const [t,codes] of entries) {
-      const button=document.createElement("button");
-      button.textContent=t+" · "+codes.length;
-      button.setAttribute("aria-pressed","false");
+    const matched=stocks.filter(s=>s.tags.length).length;
+    heatTitle.textContent="题材表现 · 匹配 "+matched+" / "+stocks.length+" 只";
+    heatOrder.hidden=!entries.length;
+    const stats=entries.map(([t,codes])=>{
+      const members=pool.filter(s=>codes.includes(s.symbol));
+      const moves=members.map(s=>s.numbers[4]).sort((a,b)=>a-b);
+      const count=moves.length,mid=Math.floor(count/2);
+      const incoming=members.filter(s=>s.row.dataset.flow==="in").length;
+      const outgoing=stocks.filter(s=>s.row.dataset.flow==="out"&&codes.includes(s.symbol)).length;
+      return {t,count,incoming,outgoing,net:incoming-outgoing,median:count?(moves[mid]+moves[Math.floor((count-1)/2)])/2:null};
+    });
+    const sortBy=heatOrder.value;
+    stats.sort((a,b)=>(b[sortBy]??-Infinity)-(a[sortBy]??-Infinity)||b.count-a.count);
+    for(const {t,count,median,incoming,outgoing} of stats){
+      const button=elt("button");
+      const value=median===null?"—":(median>0?"+":"")+median.toFixed(2)+"%";
+      button.append(elt("strong",t),elt("span",value,"median "+(median>0?"up":median<0?"down":"")),elt("span","在池 "+count+"　调入 "+incoming+"　调出 "+outgoing));
+      button.setAttribute("aria-pressed",String(topic===t));
       button.onclick=()=>{
         topic=topic===t?"":t;
-        for(const b of box.children) b.setAttribute("aria-pressed",String(topic!=="" && b===button));
+        for(const b of box.children)b.setAttribute("aria-pressed",String(topic!==""&&b===button));
         render();
       };
       box.appendChild(button);
     }
-    $("topicInfo").textContent=entries.length?"按同日四视角梯队中的股票全名匹配，含在池和调出，可跨题材。点击筛选当前分组，再点取消。":"未匹配到同日题材。点击股名查看历史和笔记。";
+    $("topicInfo").textContent=entries.length?"百分比为题材内在池股的当日涨幅中位数。仅匹配同日四视角梯队中的股票全名，可跨题材。点击筛选当前分组，再点取消。":"未匹配到同日题材，仍可按趋势筛选。";
   }
   setTopics(day==="2026-12-30"?{"网络安全／量子":["002439.SZ","002912.SZ","003029.SZ","600850.SH","002474.SZ","688489.SH","688561.SH","002212.SZ"],"电池／新能源材料":["301292.SZ","300340.SZ","000695.SZ","603026.SH","603906.SH"],"地产／央企工程":["002482.SZ","600665.SH"],"工业母机／机器人":["603169.SH","002101.SZ"],"小金属／环保":["300779.SZ","001257.SZ"],"光纤PCB／文旅及旧高":[]}:{});
   async function loadTopics(){
@@ -404,12 +541,13 @@
       s.mark.textContent = starred ? "★" : "☆";
       s.mark.setAttribute("aria-pressed", String(starred));
       const flow = s.row.dataset.flow;
-      s.hint.textContent=[s.tags[0],s.streak>=2?s.streak+"日+":null,notes[s.symbol]?"有笔记":null].filter(Boolean).join(" · ");
+      s.hint.textContent=[s.tags[0],s.shapeText,s.streak>=2?s.streak+"日+":null,notes[s.symbol]?"有笔记":null].filter(Boolean).join(" · ");
       const track=$("track").value;
       const match = (scope === "all" ? flow !== "out" : flow === scope)
         && (!terms.length || terms.some(t => s.text.includes(t)))
         && (!market || market === s.market)
         && (!direction || Math.sign(s.numbers[4]) === +direction)
+        && (!$("shape").value || s.shapes.includes($("shape").value))
         && (!topic || s.tags.includes(topic))
         && (!track || (track==="memo"?!!notes[s.symbol]:track==="rise"?s.stronger:s.streak>=+track))
         && (!favoritesOnly || starred);
@@ -428,8 +566,9 @@
     });
     groups.forEach(g => g.setAttribute("aria-pressed", String(g === group)));
     $("stars").setAttribute("aria-pressed",String(favoritesOnly));
-    $("scope-title").textContent = group.dataset.title;
+    $("scope-title").textContent = group.dataset.title+(topic?" · "+topic:"");
     $("result-count").textContent = visible.length + " / " + group.dataset.count + " 只";
+    $("shapeNote").hidden=!$("shape").value;
     $("table-wrap").hidden = $("copyCodes").disabled = $("csv").disabled = !visible.length;
     $("pool-empty").hidden = !!visible.length;
     $("pool-empty").textContent = favoritesOnly ? "当前筛选下没有收藏。点击股票旁的 ☆ 可在本浏览器收藏。" : "当前分组没有匹配股票，请重置筛选或切换分组。";
@@ -437,12 +576,12 @@
   }
   groups.forEach(g => g.onclick = () => { group = g; render(); });
   search.oninput = render;
-  [order,$("track"),$("board"),$("direction")].forEach(el => el.onchange = render);
+  [order,$("shape"),$("track"),$("board"),$("direction")].forEach(el => el.onchange = render);
   $("stars").onclick = () => { favoritesOnly = !favoritesOnly; render(); };
   $("resetPool").onclick = () => {
     topic="";
     for(const b of $("topics").children)b.setAttribute("aria-pressed","false");
-    search.value = $("track").value = order.value = $("direction").value = $("board").value = "";
+    search.value = $("shape").value = $("track").value = order.value = $("direction").value = $("board").value = "";
     favoritesOnly = false;
     render();
   };
@@ -455,7 +594,7 @@
     } catch { window.prompt("请手动复制以下代码", codes); }
   };
   $("csv").onclick = () => {
-    const lines = [["代码","名称","复盘题材","连续在池天数下限",...labels.slice(1)], ...visible.map(s => [s.symbol,s.name,s.tags.join("、"),String(s.streak),...s.values.slice(1)])];
+    const lines = [["代码","名称","价格形态","复盘题材","连续在池天数下限",...labels.slice(1)], ...visible.map(s => [s.symbol,s.name,s.shapeText,s.tags.join("、"),String(s.streak),...s.values.slice(1)])];
     const csv = lines.map(line => line.map(v => '"' + v.replace(/"/g,'""') + '"').join(",")).join("\r\n");
     const link = document.createElement("a");
     link.href = URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"}));
