@@ -442,10 +442,11 @@ tr:hover td { background: #f6f7ef; }
         const raw=json.data?.[ticker]?.day;
         if(json.code!==0||!Array.isArray(raw)||!raw.length)throw Error();
         failure="日线不完整或与复盘快照不符，已停止绘图。";
-        const bars=raw.map(([d,...v])=>[d,...v.slice(0,5).map(Number)]);
+        const bars=raw.filter(([d])=>d>=start && d<=day).map(([d,...v])=>[d,...v.slice(0,5).map(Number)]);
+        if(!bars.length || bars.at(-1)[0]!==day){failure="复盘日数据缺失，日线与快照日期不符。";throw Error();}
         if(bars.length>150||bars.some(([d,o,c,h,l,v],i)=>!shortDate(d)||d<start||(i&&d<=bars[i-1][0])||
-          ![o,c,h,l,v].every(Number.isFinite)||v<0||l<=0||l>Math.min(o,c)||h<Math.max(o,c))||
-          bars.at(-1)[0]!==day||Math.abs(bars.at(-1)[2]-s.numbers[3])>.005)throw Error();
+          ![o,c,h,l,v].every(Number.isFinite)||v<0||l<=0||l>Math.min(o,c)||h<Math.max(o,c)))throw Error();
+        if(Math.abs(bars.at(-1)[2]-s.numbers[3])>.005){failure="腾讯收盘 "+bars.at(-1)[2].toFixed(2)+" 与快照 "+s.numbers[3].toFixed(2)+" 不符，已停止绘图。";throw Error();}
         if(controller!==request)return;
         paintBars(bars);
         info.textContent="截至 "+day;
