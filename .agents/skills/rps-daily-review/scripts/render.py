@@ -11,6 +11,8 @@ parser.add_argument("snapshot", type=Path)
 parser.add_argument("output", type=Path)
 parser.add_argument("--periods", type=int, nargs=3, default=(5, 10, 20))
 parser.add_argument("--threshold", type=float, default=95)
+parser.add_argument("--previous-page", type=Path, help="上一版发布页，用于继承历史快照")
+parser.add_argument("--short-review", type=Path, help="同日四视角页面，用于归档题材")
 args = parser.parse_args()
 assets = Path(__file__).resolve().parent
 data = json.loads(args.snapshot.read_text(encoding="utf-8"))
@@ -72,6 +74,69 @@ css = (assets / "review.css").read_text(encoding="utf-8") + """
 .down { color: var(--down); font-weight: 700; }
 """
 filters = (assets / "filters.js").read_text(encoding="utf-8")
+
+# Carry forward public display fields only, including when the build uses a fresh work directory.
+if tuple(periods) == (5, 10, 20) and threshold == 95 and "BJ" not in market_counts:
+    pattern = re.compile(r"function baseline\(\)\{return (.+?);\}\s*$", re.M)
+    match = pattern.search(filters)
+    if not match:
+        raise ValueError("缺少历史快照模板")
+    archive = json.loads(match[1])
+    earlier = args.previous_page or (args.output if args.output.is_file() else None)
+    old = earlier.read_text(encoding="utf-8") if earlier else ""
+    if not old:
+        import subprocess
+        repo = assets.parents[3]
+        try:
+            for ref in ("origin/gh-pages:index.html", "gh-pages:index.html"):
+                result = subprocess.run(["git","show",ref],cwd=repo,capture_output=True,timeout=12)
+                if result.returncode == 0:
+                    old = result.stdout.decode("utf-8")
+                    break
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    found = pattern.search(old)
+    if found:
+        archive.update(json.loads(found[1]))
+    if args.previous_page and not found:
+        raise ValueError("指定的上一版页面缺少历史归档")
+    stamp = data["session"]
+    if args.output.is_file() and found and max(archive,default="") > stamp and not args.previous_page:
+        raise ValueError("拒绝用较早快照覆盖已有新版，请使用独立历史路径")
+    if data["baseline"] not in archive:
+        print("历史快照缺口：未找到上一交易日，跨期指标仅使用连续记录",flush=True)
+    snap = {
+        "previous": data["baseline"],
+        "sample": ["参与排名",f'{data["eligible"]} / {data["total"]}',f'已剔除 {data["excludedST"]} 只 ST / *ST'],
+        "coverage": f'上市范围：{market_coverage}。未参与排名 {data["total"]-data["eligible"]} 只，日线未取到 {data["missingHistory"]} 只。',
+        "topics": archive.get(stamp,{}).get("topics",{}),
+        "labels": {}, "rows": {}
+    }
+    for r in data["rows"]:
+        code = r["symbol"]
+        snap["labels"][code] = [r["name"], levels[r["before"]] + " → " + levels[r["after"]]]
+        flow = "out" if r["after"] != 3 else "in" if r["before"] != 3 else "watch"
+        snap["rows"][code] = [flow,*[float(f"{v:.2f}") for v in (r["close"],r["changePct"],*r["rps"])]]
+    if args.short_review:
+        from html import unescape
+        review = args.short_review.read_text(encoding="utf-8")
+        if not re.search(r"""<time\b[^>]*datetime=["']""" + stamp + r"""["']""",review):
+            raise ValueError("四视角日期与复盘日期不符")
+        topics = {}
+        for table in re.findall(r"<table\b[^>]*>(.*?)</table>",review,re.S):
+            if not re.search(r"<th\b[^>]*>\s*方向\s*</th>",table):
+                continue
+            for title,info in re.findall(r'<tr\b[^>]*>\s*<th\b[^>]*>(.*?)</th>\s*<td\b[^>]*>(.*?)</td>',table,re.S):
+                text = unescape(re.sub("<[^>]*>","",info))
+                codes = [k for k,v in snap["labels"].items() if v[0] in text]
+                if codes:
+                    topics[unescape(re.sub("<[^>]*>","",title)).strip()] = codes
+        snap["topics"] = topics
+    archive[stamp] = snap
+    keep = sorted((d for d in archive if d <= stamp),reverse=True)[:20]
+    payload = json.dumps({d:archive[d] for d in keep},ensure_ascii=False,separators=(",",":"),allow_nan=False).replace("<",r"\u003c")
+    filters = filters[:match.start(1)] + payload + filters[match.end(1):]
+
 html = f'''<!doctype html>
 <html lang="zh-CN">
 <head>
