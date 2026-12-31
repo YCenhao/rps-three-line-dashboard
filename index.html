@@ -346,7 +346,157 @@ tr:hover td { background: #f6f7ef; }
   @media(max-width:600px){#stockDiary{padding:12px}#stockDiary td,#stockDiary th{padding:8px 3px;font-size:11px}.daily{padding:12px}.pulse{gap:6px 10px;font-size:13px}}
   `;
   document.head.appendChild(detailStyle);
+  // Snapshot trends and optional end-of-day history.
+  const chartBox=document.createElement("section");
+  chartBox.id="charts";
+  chartBox.innerHTML=`<div id="snapshotPlot"></div><button id="loadBars">加载腾讯日 K · 均线与成交量</button>
+    <a id="quoteLink" rel="noopener noreferrer" target="_blank" style="font-size:12px">东方财富行情 ↗</a> <span id="barStatus" role="status"></span><div id="candles"></div>`;
+  $("stockMeta").after(chartBox);
+  detailStyle.textContent+=`
+    #charts{margin:0 0 12px}#charts svg{width:100%;display:block;margin:5px 0 9px;background:#f5f7f1;border-radius:10px}
+    #charts small,#barStatus,#reviewList small{font-size:12px;color:var(--faint)}
+    #charts b{font-size:12px;margin-right:10px}
+    #charts button{margin:6px 6px 6px 0}
+    #stockDiary{max-height:92dvh;overflow:auto}
+    #reviewList{margin:10px 0 0;border-top:1px solid var(--line);padding-top:10px}
+    #reviewList summary{cursor:pointer;font-weight:650}
+    #reviewList div{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+    #reviewList button{background:transparent;border:0;color:var(--green);text-decoration:underline;text-underline-offset:3px}
+    #reviewList small{flex:1;min-width:120px;overflow-wrap:anywhere;white-space:pre-wrap}
+    #reviewList button:last-child{font-size:12px}
+  `;
+  const inks=["#176651","#ad5217","#4856a6"];
+  const priceColor="#154b43";
+  const shortDate=d=>/^\d{4}-\d\d-\d\d$/.test(d)?d.slice(5):"";
+  function plot(ds,caption,height,paint){
+    const x=i=>ds.length===1?310:72+474*i/(ds.length-1);
+    const tip=(i,y)=>'<text x="'+x(i)+'" y="'+y+'" text-anchor="middle" fill="#57655f" font-size="16">'+shortDate(ds[i])+'</text>';
+    return '<svg viewBox="0 0 600 '+height+'" role="img" aria-label="'+caption+'">'+paint(x)+tip(0,height-7)+(ds.length>1?tip(ds.length-1,height-7):"")+(ds.length>=5?tip(Math.floor(ds.length/2),height-7):"")+'</svg>';
+  }
+  function axis(min,max,top,bottom){
+    const pad=Math.max((max-min)*.08,.01);
+    min-=pad;max+=pad;
+    const y=v=>bottom-(bottom-top)*(v-min)/(max-min);
+    const grid=[max,(max+min)/2,min].map(v=>`<path stroke="#dce5dd" d="M68 ${y(v)}H565"/><text x="62" y="${y(v)+5}" text-anchor="end" font-size="15" fill="#59675f">${v.toFixed(2)}</text>`).join("");
+    return {y,grid};
+  }
+  function line(values,x,y,color,connected,dots){
+    let path="",marks="";
+    values.forEach((v,i)=>{
+      if(!Number.isFinite(v))return;
+      path+=(i&&Number.isFinite(values[i-1])&&connected(i)?"L":"M")+x(i)+" "+y(v);
+      if(dots) marks+=`<circle cx="${x(i)}" cy="${y(v)}" r="3.6" fill="${color}"><title>${v.toFixed(2)}</title></circle>`;
+    });
+    return `<path stroke="${color}" stroke-width="2.3" fill="none" d="${path}"/>`+marks;
+  }
+  function drawSnapshot(s){
+    const ds=dates.slice().reverse(),series=ds.map(d=>history[d].rows[s.symbol]);
+    const values=series.filter(Boolean);
+    if(values.length<2){$("snapshotPlot").textContent="仅收录 1 期，尚无可比较的走势。";return;}
+    const prices=values.map(a=>a[1]),scores=values.flatMap(a=>a.slice(3));
+    const p=axis(Math.min(...prices),Math.max(...prices),19,91);
+    const r=axis(Math.min(...scores),Math.max(...scores),126,210);
+    const connected=i=>history[ds[i]].previous===ds[i-1];
+    $("snapshotPlot").innerHTML='<b>收盘价（元）</b><small>上图 · 未复权　下图 · </small>'+inks.map((c,i)=>'<b style="color:'+c+'">RPS '+(labels[i+5].match(/\d+/)||[""])[0]+'</b>').join("")+plot(ds,"收盘价和三周期 RPS 走势",242,x=>p.grid+r.grid+
+      line(series.map(a=>a?.[1]),x,p.y,priceColor,connected,true)+
+      inks.map((c,i)=>line(series.map(a=>a?.[3+i]),x,r.y,c,connected,true)).join(""))+
+      "<small>按快照排列，缺失或跨期处断线。下表可查逐日数值。</small>";
+  }
+  function paintBars(bars){
+    const start=Math.max(0,bars.length-60),view=bars.slice(start);
+    const mas=[5,10,20].map(n=>view.map((_,i)=>i+start+1<n?null:bars.slice(i+start+1-n,i+start+1).reduce((sum,b)=>sum+b[2],0)/n));
+    const domain=view.flatMap(b=>[b[3],b[4]]).concat(mas.flat().filter(Number.isFinite));
+    const {grid,y}=axis(Math.min(...domain),Math.max(...domain),15,185);
+    const volume=Math.max(1,...view.map(b=>b[5])),width=Math.min(12,330/view.length);
+    $("candles").innerHTML=inks.map((c,i)=>'<b style="color:'+c+'">MA'+[5,10,20][i]+' '+(mas[i].at(-1)?.toFixed(2)||"—")+'</b>').join("")+
+      plot(view.map(b=>b[0]),"未复权日 K 线与成交量",286,x=>grid+
+        '<text x="8" y="225" font-size="15" fill="#59675f">成交量</text>'+
+        view.map(([d,o,c,h,l,v],i)=>{
+          const color=c>o?"#bb4033":c<o?"#187758":"#77827c",vol=59*v/volume;
+          return `<g fill="${color}"><title>${d} 开 ${o} 高 ${h} 低 ${l} 收 ${c} 量 ${v}</title><path stroke="${color}" d="M${x(i)} ${y(h)}V${y(l)}"/><rect x="${x(i)-width/2}" y="${y(Math.max(o,c))}" width="${width}" height="${Math.max(1,Math.abs(y(o)-y(c)))}"/><rect opacity=".7" x="${x(i)-width/2}" y="${258-vol}" width="${width}" height="${vol}"/></g>`;
+        }).join("")+mas.map((m,i)=>line(m,x,y,inks[i],()=>true,false)).join(""))+
+      "<small>腾讯财经 · 未复权 "+view.length+" 根日 K，成交量按接口原值等比显示。除权除息可能造成价格跳空。</small>";
+  }
+  let controller;
+  dialog.addEventListener("close",()=>controller?.abort());
+  function prepareCharts(s){
+    controller?.abort();
+    drawSnapshot(s);
+    const [tickerCode,venue]=s.symbol.split(".");
+    $("quoteLink").href="https://quote.eastmoney.com/"+venue.toLowerCase()+tickerCode+".html";
+    const btn=$("loadBars"),info=$("barStatus");
+    btn.disabled=false;info.textContent="";$("candles").textContent="";
+    btn.onclick=async()=>{
+      const request=new AbortController();
+      controller=request;
+      const timeout=setTimeout(()=>request.abort(),10000);
+      btn.disabled=true;$("candles").textContent="";info.textContent="正在核对收盘数据…";
+      let failure="行情暂不可用，请稍后重试。";
+      try {
+        const [code,exchange]=s.symbol.split("."),ticker=exchange.toLowerCase()+code;
+        const start=new Date(Date.parse(day)-15552000000).toISOString().slice(0,10);
+        const url="https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param="+encodeURIComponent([ticker,"day",start,day,150,""].join(","));
+        const res=await fetch(url,{signal:request.signal,credentials:"omit",referrerPolicy:"no-referrer"});
+        if(!res.ok)throw Error();
+        const json=await res.json();
+        const raw=json.data?.[ticker]?.day;
+        if(json.code!==0||!Array.isArray(raw)||!raw.length)throw Error();
+        failure="日线不完整或与复盘快照不符，已停止绘图。";
+        const bars=raw.map(([d,...v])=>[d,...v.slice(0,5).map(Number)]);
+        if(bars.length>150||bars.some(([d,o,c,h,l,v],i)=>!shortDate(d)||d<start||(i&&d<=bars[i-1][0])||
+          ![o,c,h,l,v].every(Number.isFinite)||v<0||l<=0||l>Math.min(o,c)||h<Math.max(o,c))||
+          bars.at(-1)[0]!==day||Math.abs(bars.at(-1)[2]-s.numbers[3])>.005)throw Error();
+        if(controller!==request)return;
+        paintBars(bars);
+        info.textContent="截至 "+day;
+      }catch{if(controller===request)info.textContent=failure;}
+      finally{clearTimeout(timeout);if(controller===request)btn.disabled=false;}
+    };
+  }
+  const review=document.createElement("details");
+  review.id="reviewList";
+  strip.appendChild(review);
+  const nameKey="rps:stock-names:1",names=read(nameKey,{});
+  for(const s of stocks) names[s.symbol]=s.name;
+  try {localStorage.setItem(nameKey,JSON.stringify(names));} catch {}
+  function refreshReview(){
+    const ids=[...new Set([...stars,...Object.keys(notes).filter(k=>notes[k])])];
+    const tracked=ids.map(id=>({id,s:stocks.find(a=>a.symbol===id)}));
+    const rank=s=>s?({out:0,in:1,watch:2})[s.row.dataset.flow]:3;
+    tracked.sort((a,b)=>rank(a.s)-rank(b.s));
+    review.textContent="";
+    const summary=document.createElement("summary");
+    summary.textContent="我的跟踪 · "+ids.length+"　调出 "+tracked.filter(a=>rank(a.s)===0).length+"　调入 "+tracked.filter(a=>rank(a.s)===1).length+"　未收录 "+tracked.filter(a=>!a.s).length;
+    review.appendChild(summary);
+    if(!ids.length) review.append("点击 ☆ 收藏，或点开股名写下观察条件。跨分组跟踪仅保存在此浏览器。");
+    for(const {id,s} of tracked){
+      const item=document.createElement("div");
+      const jump=document.createElement(s?"button":"span");
+      jump.textContent=(s?.name||names[id]||id)+(s?" · "+status[s.row.dataset.flow]+" "+s.values[4]:" · 本期未收录");
+      if(s)jump.onclick=()=>openStock(s);
+      const note=document.createElement("small");
+      note.textContent=notes[id]||id;
+      item.append(jump,note);
+      if(stars.has(id)){
+        const remove=document.createElement("button");
+        remove.textContent="取消收藏";
+        remove.onclick=()=>{
+          stars.delete(id);
+          render(true);
+          try{localStorage.setItem(key,JSON.stringify([...stars]));}catch{$("feedback").textContent="收藏变更仅本次有效";}
+        };
+        item.appendChild(remove);
+      }
+      review.appendChild(item);
+    }
+  }
+  const freshness=document.createElement("small");
+  const localDay=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Shanghai"}).format(new Date());
+  freshness.textContent="快照 "+day+(localDay>day?" · 当前为历史收盘数据，未更新至今日":"")+" · 点击股名查看走势";
+  strip.prepend(freshness);
+  freshness.style.cssText="display:block;margin-bottom:8px";
   function openStock(s) {
+    prepareCharts(s);
     $("stockName").textContent=s.name+" · "+s.symbol;
     $("stockMeta").textContent=[s.values[2],s.tags.join("、"),s.streak?"连续在池至少 "+s.streak+" 日":""].filter(Boolean).join(" ｜ ");
     $("trail").textContent="";
@@ -443,6 +593,7 @@ tr:hover td { background: #f6f7ef; }
     const terms = search.value.toLowerCase().split(/[\s,，、;；]+/).filter(Boolean);
     const direction = $("direction").value, market = $("board").value;
     const sort = +order.value, col = Math.abs(sort);
+    refreshReview();
     const scope = group.dataset.filter;
     visible = stocks.filter(s => {
       const starred = stars.has(s.symbol);
