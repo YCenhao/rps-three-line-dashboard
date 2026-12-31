@@ -1,4 +1,7 @@
 import argparse
+import math
+import re
+from datetime import date
 import json
 from pathlib import Path
 from html import escape
@@ -11,6 +14,30 @@ parser.add_argument("--threshold", type=float, default=95)
 args = parser.parse_args()
 assets = Path(__file__).resolve().parent
 data = json.loads(args.snapshot.read_text(encoding="utf-8"))
+# Validate the snapshot before touching an existing published page.
+session = date.fromisoformat(data["session"])
+baseline = date.fromisoformat(data["baseline"])
+if session <= baseline or session.isoformat() != data["session"] or baseline.isoformat() != data["baseline"]:
+    raise ValueError("复盘日期或对比日期无效")
+if not 0 < data["eligible"] <= data["total"] or not 0 <= data["missingHistory"] <= data["total"]:
+    raise ValueError("排名覆盖统计无效")
+if not 0 < args.threshold <= 100 or not 0 < args.periods[0] < args.periods[1] < args.periods[2]:
+    raise ValueError("RPS 周期或阈值无效")
+seen = set()
+for row in data["rows"]:
+    symbol = row["symbol"]
+    if not re.fullmatch(r"[0-9]{6}\.(SH|SZ|BJ)", symbol) or symbol in seen:
+        raise ValueError(f"股票代码无效或重复 {symbol}")
+    seen.add(symbol)
+    if not row["name"].strip() or not math.isfinite(row["close"]) or row["close"] <= 0 or not math.isfinite(row["changePct"]):
+        raise ValueError(f"简称或行情无效 {symbol}")
+    if len(row["rps"]) != 3 or not all(0 <= score <= 100 for score in row["rps"]):
+        raise ValueError(f"RPS 数据无效 {symbol}")
+    if row["before"] not in range(4) or row["after"] not in range(4) or 3 not in (row["before"], row["after"]):
+        raise ValueError(f"进出池状态无效 {symbol}")
+if len(seen) > data["eligible"]:
+    raise ValueError("复盘记录超过排名样本数")
+
 pool = [row for row in data["rows"] if row["after"] == 3]
 inbound = [row for row in pool if row["before"] != 3]
 outbound = [row for row in data["rows"] if row["after"] != 3 and row["before"] == 3]
